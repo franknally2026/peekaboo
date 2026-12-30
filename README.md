@@ -595,6 +595,9 @@ build type) and copies it into the build's `emulation` folder as `peekaboo_core.
 pin. `PEEKABOO_WINUAE_GIT_REPOSITORY` (an environment variable, or the cache entry) fetches it
 from another URL or a local clone instead.
 
+`cmake/winuae-patches` holds fixes to the core that the pinned commit doesn't have yet. CMake applies
+them to the tree it fetches, not to a development clone in `external/winuae`.
+
 ## Code style
 
 The codebase is formatted with **clang-format** using the project [`.clang-format`](.clang-format)

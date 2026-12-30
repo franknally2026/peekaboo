@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: franknally2026 <291498836+franknally2026@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 13:35:28 +0000
+Subject: [PATCH 3/4] Line 0 after a restore is in vertical blank (2.0.14)
+
+A restore puts the beam at the end of the last line but left the vertical
+blank flags cleared, so the sprites' DMA ran in line 0. With the blitter in
+the other slots that kept the CPU off the bus, and a replay took the vertical
+blank interrupt later than the run it replays.
+---
+ custom.cpp            | 11 +++++++++++
+ od-peekaboo/README.md |  1 +
+ 2 files changed, 12 insertions(+)
+
+diff --git a/custom.cpp b/custom.cpp
+index 1efd7d7..1fcdbcb 100644
+--- a/custom.cpp
++++ b/custom.cpp
+@@ -7049,6 +7049,17 @@ void custom_reset(bool hardreset, bool keyboardreset)
+ 		vpos_prev = vpos - 1;
+ 		agnus_hpos = 0;
+ 		agnus_vb = agnusa1000 ? false : true;
++#ifdef PEEKABOO_CORE
++		// Peekaboo: the flags update_agnus_vb() gives for that, cleared above. Without them
++		// line 0 after a restore was not in vertical blank: the sprites' DMA ran there, and
++		// with the blitter in the other slots it kept the CPU off the bus for 32 cycles, so a
++		// replay took the vertical blank interrupt later than the run it replays.
++		if (agnus_vb && !(new_beamcon0 & BEAMCON0_VARVBEN)) {
++			agnus_vb_active = true;
++			agnus_vb_start_line = agnus_vb_active_start_line = true;
++			agnus_vb_end_line = agnus_vb_active_end_line = false;
++		}
++#endif
+ 
+ 		audio_update_adkmasks();
+ 		INTENA(0);
+diff --git a/od-peekaboo/README.md b/od-peekaboo/README.md
+index abe30f4..2f873c7 100644
+--- a/od-peekaboo/README.md
++++ b/od-peekaboo/README.md
+@@ -111,6 +111,7 @@ feature that defines them switched off (`avioutput_requested`, `log_a2065`).
+ | `floppybridge/floppybridge_abstract.h`, `floppybridge/floppybridge_lib.h` | the finishing run's part E4: the four methods the 2024 interface the drivers in `deps/floppybridge` implement has, and 6.1's lacks (`isStillWorking`, a default; `getMFMTrack`, `writeMFMTrackToBuffer` and `setDirectMode`, pure), declared in both, and `<cstddef>`. 16 lines |
+ | `disk.cpp`, the live drives | in the accessor block at the end (`od-peekaboo/bridge.cpp`'s, the finishing run's part E4), under `FLOPPYBRIDGE`: `peekaboo_disk_bridge(num, &driver)`, a drive's bridge and its driver's name once it opened (`bridges[]` and `bridge_driver[]` are static), and `peekaboo_disk_bridge_shutdown()`, PuAE's `adm_bridge_shutdown_all`: every bridge shut down and deleted and its slot a 3.5" DD drive again. Only a running machine's prefs change closes a bridge in `disk.cpp`; a machine that ends has none |
+ | `uaelib.cpp` | `case 88: return PEEKABOO_HOOK(uaelib_barto, ctx, ARG1, ARG2, ARG3, ARG4);` in `uaelib_demux_common()`, inside `#ifdef PEEKABOO_CORE`: Bartman's debug_*() calls (`od-peekaboo/bartman.cpp`): commands 0-3 the drawing (`PKC_STREAM_DEBUG_DRAW`, PuAE's 1520, third run part D), 4 and 6 the resources, 5 the idle marks (second run, group 7; ARG3 and ARG4 since the drawing) |
++| `custom.cpp`, line 0 after a restore | 2.0.14: `custom_reset()` sets the vertical blank flags `update_agnus_vb()` would have for the end of the last line, where a restore puts the beam. Without them the sprites' DMA ran in line 0 and could keep the CPU off the bus, and a replay took the vertical blank interrupt late |
+ | `disk.cpp`, `main.cpp` (the state's extras) | 2.0.14: accessor blocks at the end: `peekaboo_disk_get_state()` / `peekaboo_disk_set_state()`, what the `DISK` and `DSKx` chunks leave out or narrow, and `peekaboo_rand_state()` / `peekaboo_rand_set_state()`, `uaerand()`'s state, which the floppies' rotation and timing draw on (`od-peekaboo/state.cpp`'s header) |
+ | `.github/workflows/peekaboo-core.yml` | a new file beside upstream's workflows: builds the library and `pkc_run` on macOS and Linux, checks the one export, and boots the built-in AROS ROM twice (the same picture every frame, the same audio). Started by hand (`workflow_dispatch`); upstream's `build-winuae-binary.yml` is unchanged |
+ 

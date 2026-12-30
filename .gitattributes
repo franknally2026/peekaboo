@@ -1,3 +1,6 @@
 # The WHDLoad payload holds AmigaDOS scripts and binaries: git must not touch their line ends
 # (core.autocrlf would give S/Startup-Sequence CRLF, which breaks it on the Amiga).
 whdload/** -text
+
+# applied to the core as they are
+cmake/winuae-patches/*.patch -text

@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -293,6 +294,98 @@ TEST(NativeCoreReverse, AnA1200ReplayFromAFrameStartLandsOnTheSameMachine)
 TEST(NativeCoreReverse, AnA1200ReplayAcrossFramesLandsOnTheSameMachine)
 {
     ReplayCase(150, 3, 777, adm::AmigaModel::A1200);
+}
+
+// A frame nearly always starts part-way through an instruction, and the state taken there has to
+// finish it as it ran (the core's peekaboo_replay.h, 2.0.14): the same cycles, the same bus waits,
+// no access made twice. Small loops put a chosen instruction there: a CIA access waits for the E
+// clock and reading ICR clears it, a divide is one long wait, a MOVEM a row of bus cycles, a trap
+// an exception. From each state a replay is the live run a few instructions on: registers, memory
+// and the beam. Interrupts stay on.
+static void LoopCase(adm::AmigaModel model)
+{
+    struct Loop
+    {
+        const char* name;
+        std::vector<uint8_t> code;
+        bool needs020 = false;
+    };
+    const std::vector<Loop> loops = {
+        {"tst.b $bfe601", {0x4A, 0x39, 0x00, 0xBF, 0xE6, 0x01, 0x60, 0xF8}},
+        {"move.b $bfed01,d0", {0x10, 0x39, 0x00, 0xBF, 0xED, 0x01, 0x60, 0xF8}},
+        {"movem.l to and from chip RAM",
+         {0x48, 0xF9, 0x0F, 0xFF, 0x00, 0x07, 0x00, 0x00, 0x4C, 0xF9, 0x0F, 0xFF, 0x00, 0x07, 0x00,
+          0x00, 0x60, 0xEE}},
+        {"divu and muls", {0x80, 0xFC, 0x00, 0x07, 0xC1, 0xFC, 0x12, 0x34, 0x60, 0xF6}},
+        {"addq.l and addq.w to memory",
+         {0x52, 0xB9, 0x00, 0x07, 0x00, 0x00, 0x52, 0x79, 0x00, 0x07, 0x00, 0x10, 0x60, 0xF2}},
+        {"trap #0", {0x4E, 0x40, 0x60, 0xFC}},
+        {"move.l at odd addresses",
+         {0x20, 0x39, 0x00, 0x07, 0x00, 0x01, 0x23, 0xC0, 0x00, 0x07, 0x00, 0x11, 0x60, 0xF2},
+         true},
+    };
+    constexpr uint32_t kLoop = 0x60000, kRte = 0x60100;
+
+    auto emulator = BootFork(model);
+    if (!emulator)
+        GTEST_SKIP() << "PEEKABOO_TEST_WINUAE_CORE is not set, or the fork didn't start";
+    for (int i = 0; i < 200; ++i)
+        emulator->StepOneFrame(false);
+    ASSERT_TRUE(emulator->IsReverseSupported()) << "the core refuses this CPU";
+    emulator->SetStateCaptureEnabled(true);
+
+    uint8_t* chip = nullptr;
+    for (const auto& region : emulator->GetMemoryRegions()) {
+        if (region.hostPtr && region.writable && region.amigaAddr == 0 && region.size >= 0x80000)
+            chip = region.hostPtr;
+    }
+    ASSERT_NE(chip, nullptr) << "no chip RAM";
+    const std::vector<uint8_t> rte = {0x4E, 0x73}, vector = {0x00, 0x06, 0x01, 0x00};
+    std::copy(rte.begin(), rte.end(), chip + kRte);
+    std::copy(vector.begin(), vector.end(), chip + 0x80); // trap #0
+
+    for (const Loop& loop : loops) {
+        if (loop.needs020 && model == adm::AmigaModel::A500)
+            continue;
+        SCOPED_TRACE(loop.name);
+        std::copy(loop.code.begin(), loop.code.end(), chip + kLoop);
+        std::string out;
+        ASSERT_TRUE(emulator->ExecuteDebugCommand("r SR 2000", out)) << out;
+        ASSERT_TRUE(emulator->ExecuteDebugCommand("r PC 60000", out)) << out;
+        emulator->StepOneFrame(false);
+
+        for (int frame = 0; frame < 6; ++frame) {
+            SCOPED_TRACE(frame);
+            emulator->StepOneFrame(false);
+            std::vector<uint8_t> start;
+            ASSERT_TRUE(emulator->SaveStateForRestoreInto(start));
+            uint64_t startPos = 0;
+            ASSERT_TRUE(emulator->GetFrameStartPosition(startPos)) << "no frame-start state";
+            const uint64_t target = startPos + 9;
+
+            ASSERT_TRUE(RunToStop(*emulator, target, 2)) << "the stop at a position never hit";
+            const Snapshot live = Take(*emulator);
+            int liveV = 0, liveH = 0, v = 0, h = 0;
+            ASSERT_TRUE(emulator->GetBeamPosition(liveV, liveH));
+
+            ASSERT_TRUE(emulator->LoadState(start));
+            emulator->SetReversePosition(startPos);
+            emulator->SetReverseQuiet(true);
+            ASSERT_TRUE(RunToStop(*emulator, target, 2)) << "the replay never got there";
+            emulator->SetReverseQuiet(false);
+            ASSERT_TRUE(emulator->GetBeamPosition(v, h));
+            EXPECT_EQ(v, liveV) << "the beam's line";
+            EXPECT_EQ(h, liveH) << "the beam's position in line " << liveV;
+            ExpectSame(live, Take(*emulator));
+        }
+    }
+}
+
+TEST(NativeCoreReverse, AStateInsideAnyInstructionReplaysIt) { LoopCase(adm::AmigaModel::A500); }
+
+TEST(NativeCoreReverse, AnA1200StateInsideAnyInstructionReplaysIt)
+{
+    LoopCase(adm::AmigaModel::A1200);
 }
 
 // The reverse-execution memory's exact check: snapshot at P; a step back (restore the frame-start

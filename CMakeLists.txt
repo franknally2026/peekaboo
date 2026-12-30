@@ -1060,6 +1060,16 @@ if(NOT DEFINED FETCHCONTENT_SOURCE_DIR_WINUAE
     set(FETCHCONTENT_SOURCE_DIR_WINUAE "${CMAKE_SOURCE_DIR}/external/winuae")
 endif()
 
+find_package(Git REQUIRED)
+# Fixes the pin doesn't have yet; a new or changed patch changes the command, which runs it again.
+file(GLOB _winuae_patches CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/cmake/winuae-patches/*.patch")
+set(_winuae_patches_hash "")
+foreach(_patch IN LISTS _winuae_patches)
+    file(SHA256 "${_patch}" _hash)
+    string(APPEND _winuae_patches_hash "${_hash}")
+endforeach()
+string(SHA256 _winuae_patches_hash "${_winuae_patches_hash}")
+
 FetchContent_Declare(winuae
     GIT_REPOSITORY "${PEEKABOO_WINUAE_GIT_REPOSITORY}"
     GIT_TAG        ${PEEKABOO_WINUAE_PIN}   # a SHA, so no GIT_SHALLOW
@@ -1067,6 +1077,10 @@ FetchContent_Declare(winuae
     GIT_PROGRESS   ON                       # about 110 MB the first time
     # Populate only (there is no CMakeLists.txt there): the core is configured on its own below.
     SOURCE_SUBDIR  _populate_only
+    PATCH_COMMAND  "${CMAKE_COMMAND}" -DGIT=${GIT_EXECUTABLE} -DPIN=${PEEKABOO_WINUAE_PIN}
+                   -DPATCH_DIR=${CMAKE_SOURCE_DIR}/cmake/winuae-patches
+                   -DPATCHES=${_winuae_patches_hash}
+                   -P "${CMAKE_SOURCE_DIR}/cmake/ApplyWinuaePatches.cmake"
 )
 # FETCHCONTENT_UPDATES_DISCONNECTED (above) makes every update disconnected, and a disconnected
 # update can't reach a commit the existing _deps/winuae-src hasn't fetched: a new pin would fail
